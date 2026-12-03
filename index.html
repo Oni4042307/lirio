@@ -1,3 +1,687 @@
 <!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>lirio</title></head>
-<body style="margin:0;background:#000;color:#555;font:12px monospace;display:grid;place-items:center;height:100vh">compiling…</body></html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lirio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  canvas{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none}
+  .hud{position:fixed;left:24px;right:24px;pointer-events:none;color:#fff;text-transform:uppercase;
+       font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;-webkit-font-smoothing:antialiased}
+  #top{top:24px}
+  #bot{bottom:24px}
+  #ttl{font-size:11px;letter-spacing:.2em;font-weight:500}
+  .sub{font-size:9px;color:#777;letter-spacing:.12em;margin-top:6px}
+  #stages{position:relative;height:30px}
+  .st{position:absolute;left:0;right:0;top:0;opacity:0;transition:opacity .7s ease}
+  .st.on{opacity:1}
+  .st b{display:block;font-weight:400;font-size:10px;letter-spacing:.16em}
+  #track{height:1px;background:#2a2a2a;margin-top:12px}
+  #fill{height:100%;width:0;background:#fff}
+  #again{position:fixed;top:70px;left:24px;padding:8px 14px;background:none;border:1px solid #ffffff55;color:#fff;
+         font:10px 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.2em;text-transform:uppercase;cursor:pointer;
+         opacity:0;pointer-events:none;transition:opacity .8s}
+  #again.on{opacity:1;pointer-events:auto}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<button id="again">Reiniciar</button>
+<div class="hud" id="top"><div id="ttl"></div><div class="sub" id="sub"></div></div>
+<div class="hud" id="bot">
+  <div id="stages"><div class="st"><b></b><div class="sub"></div></div><div class="st"><b></b><div class="sub"></div></div></div>
+  <div id="track"><div id="fill"></div></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// ============================ CONFIG (edit freely) ============================
+const CONFIG = {
+  title: "LILIUM 'STARGAZER'",
+  subtitle: 'ORIENTAL HYBRID · LILIACEAE · SPECIMEN 02',
+  seed: 11,
+  overlap: 1.5,          // each stage animates over dur*overlap seconds, so consecutive stages blend
+  spinSeconds: 40,       // turntable: seconds per revolution
+  colors: {
+    lily:      { base: '#fbf3f6', flush: '#d4105e', spot: '#a3134c', throat: '#a6d05e' },
+    anther: '#4a1414', filament: '#d4e4aa', pistil: '#8cc04a',
+    lilyBud:   { base: '#93c25a', flush: '#5e9a38' },
+    lilyPink:  { base: '#f8cadc', flush: '#ea88b2', spot: '#c4527f', throat: '#cfe6a0', a: [.75, 2.5, .8, .05] },  // capullo abierto rosado
+    lilyWhite: { base: '#fbfbf6', flush: '#eef2e0', spot: '#a97a84', throat: '#cde39a', a: [.6, 3, .9, .3] },    // capullo abierto blanco
+    gerbera:   { base: '#ea1560', flush: '#a20a3f' },
+    gerbera2:  { base: '#c60f3a', flush: '#760823' },
+    gerberaDisc: '#2a0c10',
+    rose:      { base: '#f6a598', flush: '#e57b70' },
+    rose2:     { base: '#f6b4c8', flush: '#e486a6' },
+    carnation: { base: '#f585ba', flush: '#d94f93' },
+    alstro:    { base: '#e3579e', flush: '#fbe2a4', spot: '#4a0b2a' },
+    chrys:     { base: '#ba8ce2', flush: '#7e43ba' }, chrysDisc: '#d9d06a',
+    roseBud:   { base: '#80b04c', flush: '#567f30' },
+    gyps: '#ffffff',
+    stem: { body: '#1a7a2a', edge: '#3dff6a' },
+    leaf: { body: '#1c6a27', flush: '#3b9a43', edge: '#3dff6a' },
+    paper: '#f3c4c3', ruffle: '#fbf4f6', pearl: '#ffffff', ribbon: '#d8a6d6',
+    wire: '#ffe1ee', cloud: '#ff7db4', particles: '#ffffff',
+  },
+  wrapSheets: 9,
+  tieY: 2.3,
+  // the bouquet itself: at = position, face = direction the head/bud/leaf points to, s = scale
+  bouquet: [
+    { kind: 'lily',    at: [0.05, 5.45, 1.75], face: [0.02, 0.28, 1], roll: 1.75 },
+    { kind: 'lily', color: 'lilyPink',  at: [-1.8, 7.1, 0.3], face: [-0.55, 0.55, 0.7], s: 0.85, roll: 0.4 },   // los capullos ya abiertos
+    { kind: 'lily', color: 'lilyWhite', at: [-0.2, 8.0, -0.3], face: [0.1, 0.55, 0.85], s: 0.85, roll: 2.6 },
+    { kind: 'gerbera', at: [1.2, 7.0, 0.45], face: [0.3, 0.35, 1], s: 1.15 },
+    { kind: 'gerbera', color: 'gerbera2', at: [0.55, 4.25, 1.25], face: [0.15, 0.05, 1], s: 1.03 },
+    { kind: 'rose',    color: 'rose2', at: [0.35, 7.45, -0.25], face: [0.0, 0.6, 1], s: 1.3 },
+    { kind: 'rose',    at: [1.95, 5.05, 1.0], face: [0.4, 0.15, 1], s: 1.3 },
+    { kind: 'carnation', at: [2.7, 5.25, 0.15], face: [0.75, 0.2, 0.7], s: 1.3 },
+    { kind: 'alstro',  at: [2.35, 6.75, 0.0], face: [0.7, 0.35, 0.6], s: 1.2 },
+    { kind: 'alstro',  at: [2.75, 6.3, -0.35], face: [0.9, 0.2, 0.3], s: 1.08 },
+    { kind: 'alstro',  at: [2.0, 7.25, -0.45], face: [0.5, 0.8, 0.4], s: 1.02 },
+    { kind: 'alstro',  at: [-2.25, 4.75, 0.55], face: [-0.8, 0.1, 0.6], s: 1.2 },
+    { kind: 'alstro',  at: [-1.95, 4.25, 0.95], face: [-0.5, -0.2, 0.8], s: 1.02 },
+    { kind: 'chrys',   at: [-2.2, 6.15, 0.1], face: [-0.7, 0.4, 0.6], s: 1.3 },
+    { kind: 'chrys',   at: [-2.55, 5.65, -0.15], face: [-0.9, 0.2, 0.4], s: 1.17 },
+    { kind: 'chrys',   at: [-1.85, 6.6, -0.25], face: [-0.5, 0.7, 0.5], s: 1.10 },
+    { kind: 'chrys',   at: [-2.45, 6.55, -0.55], face: [-0.8, 0.5, 0.2], s: 1.04 },
+    { kind: 'roseBud', at: [2.75, 4.5, 0.75], face: [0.6, 0.6, 0.4] },
+    { kind: 'roseBud', at: [2.7, 5.95, 0.55], face: [0.5, 0.8, 0.3] },
+    { kind: 'roseBud', at: [2.95, 5.5, 0.05], face: [0.7, 0.6, 0.1] },
+    { kind: 'leaf', at: [-0.95, 6.2, -0.1], face: [-0.8, 0.75, 0.2], L: 1.5, W: 0.17 },
+    { kind: 'leaf', at: [-1.5, 4.55, 0.9], face: [-1, -0.25, 0.4], L: 1.3, W: 0.16 },
+    { kind: 'leaf', at: [-0.4, 7.4, -0.6], face: [-0.5, 1, -0.1], L: 1.2, W: 0.14 },
+    { kind: 'leaf', at: [2.55, 5.6, 0.35], face: [1, 0.15, 0.4], L: 0.75, W: 0.22 },
+    { kind: 'leaf', at: [2.7, 4.3, 0.7], face: [1, -0.3, 0.4], L: 0.7, W: 0.21 },
+    { kind: 'leaf', at: [1.6, 4.25, 1.35], face: [0.8, -0.4, 0.6], L: 0.8, W: 0.2 },
+    { kind: 'leaf', at: [1.2, 7.7, -0.9], face: [0.6, 1, -0.2], L: 1.0, W: 0.14 },
+    { kind: 'gyps', at: [-0.75, 7.5, -0.15], face: [-0.2, 1, 0.1] },
+    { kind: 'gyps', at: [0.45, 6.6, -0.6], face: [0.1, 1, 0.3] },
+    { kind: 'gyps', at: [-2.0, 5.3, 0.75], face: [-0.6, 0.6, 0.6] },
+    { kind: 'gyps', at: [2.25, 6.1, 0.55], face: [0.6, 0.7, 0.5] },
+    { kind: 'gyps', at: [1.05, 4.15, 1.55], face: [0.3, 0.3, 1] },
+    { kind: 'gyps', at: [-0.95, 4.2, 1.5], face: [-0.3, 0.3, 1] },
+    { kind: 'gyps', at: [2.85, 4.95, 0.45], face: [0.8, 0.4, 0.4] },
+    { kind: 'gyps', at: [-1.6, 7.2, -0.4], face: [-0.5, 1, 0] },
+  ],
+  stages: [
+    { title: 'ROOT SEED',                  sub: 'particle field converging · origin 0,0,0',      dur: 2 },
+    { title: 'VASCULAR BUNDLE',            sub: 'xylem / phloem trace · gathered axes',          dur: 2 },
+    { title: 'STEM ELONGATION',            sub: 'apical growth · tubular wire mesh',             dur: 2 },
+    { title: 'NODE MAPPING',               sub: 'leaf · bud · branch nodes indexed',             dur: 2 },
+    { title: 'LEAF PRIMORDIA',             sub: 'lanceolate outlines · parallel venation',       dur: 2 },
+    { title: 'FOLIAGE MESH',               sub: 'blades unfurl · wire lattice',                  dur: 2 },
+    { title: 'CHLOROPHYLL PASS',           sub: 'chlorophyll a/b fill',                          dur: 2 },
+    { title: 'BUD FORMATION',              sub: 'spray-rose buds',                 dur: 2 },
+    { title: 'BLOOM BLUEPRINT',            sub: '6 tepals · stargazer lattice + companions',     dur: 2 },
+    { title: 'REPRODUCTIVE ORGANS',        sub: '6 stamens · 1 pistil · floret discs',           dur: 2 },
+    { title: 'PETAL POINT CLOUD',          sub: 'tepal density sampling · gypsophila sprays',    dur: 2 },
+    { title: 'SURFACE PASS: BASE COLOR',   sub: 'albedo sweep · base → apex',                    dur: 2 },
+    { title: 'PIGMENT & TEXTURE',          sub: 'anthocyanin flush · crimson papillae',          dur: 2 },
+    { title: 'ASSEMBLY: WRAP & RIBBON',    sub: 'paper sheets · pearl ruffle · satin bow',       dur: 2 },
+    { title: 'COMPILED',                   sub: "lilium 'stargazer' · bouquet stable",           dur: 2 },
+  ],
+};
+// ==============================================================================
+
+const C = CONFIG.colors;
+const rnd = (a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; })(CONFIG.seed);
+const R = (a, b) => a + (b - a) * rnd();
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const col = (c, k = 1) => new THREE.Color(c).multiplyScalar(k);
+const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// ---- timeline
+const ST = []; { let acc = 0; for (const s of CONFIG.stages) { ST.push(acc); acc += s.dur; } }
+const SPAN = k => CONFIG.stages[k].dur * CONFIG.overlap;
+const END = ST[ST.length - 1] + SPAN(ST.length - 1);
+const P = (t, k, a = 0, b = 1) => ease((t - ST[k] - a * SPAN(k)) / ((b - a) * SPAN(k)));
+const [S_SEED, S_VASC, S_STEM, S_NODE, S_LPRIM, S_LMESH, S_CHLO, S_BUD, S_BLUE, S_REPRO, S_CLOUD, S_SURF, S_PIG, S_WRAP, S_DONE] = CONFIG.stages.keys();
+const tracks = []; const on = f => tracks.push(f);
+
+// ---- renderer / post
+const renderer = new THREE.WebGLRenderer({ powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setClearColor(0x000000, 1);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: renderer.getPixelRatio() > 1 ? 2 : 4 }));
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.1, 1.0); // half-res internally; threshold 1.0: only HDR (>1) wires/edges glow, petals stay crisp
+bloom.bloomTintColors[4].setScalar(0); bloom.bloomTintColors[3].setScalar(.35); // drop the widest mips → no full-screen haze
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const uH = { value: 1 };     // px per world unit at distance 1 (point sizes)
+
+const FIT = { cy: 4.9, h: 10.4, w: 7.1 };
+function resize() {
+  const w = innerWidth, h = innerHeight, a = w / h, tn = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  camera.aspect = a;
+  const d = Math.max(FIT.h / 0.72 / 2 / tn, FIT.w / 0.95 / 2 / tn / a);
+  camera.position.set(0, FIT.cy + 0.9, d); camera.lookAt(0, FIT.cy, 0);
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h); composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h);
+  uH.value = h * renderer.getPixelRatio() / (2 * tn);
+}
+
+// ---- shaders
+const COMMON = `
+varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vC; varying float vY;
+const vec3 KEY = vec3(.4534, .6549, .6045);
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`;
+const VS = COMMON + `
+void main(){
+  vUv = uv; vY = position.y;
+#ifdef USE_COLOR
+  vC = color;
+#else
+  vC = vec3(1.);
+#endif
+  vec4 mv = modelViewMatrix * vec4(position, 1.);
+  vV = -mv.xyz; vN = normalMatrix * normal;
+  gl_Position = projectionMatrix * mv;
+}`;
+const FSHEAD = COMMON + `
+vec3 nrm(){ vec3 n = normalize(vN); return gl_FrontFacing ? n : -n; }
+vec3 shade(vec3 c, vec3 n, float tr){
+  float d = dot(n, KEY);
+  vec3 amb = mix(vec3(.11, .10, .10), vec3(.52, .50, .50), n.y * .5 + .5);
+  return c * (amb + .6 * max(d, 0.) + tr * max(-d, 0.));
+}`;
+const SURF_FS = FSHEAD + `
+uniform float uReveal, uPig, uSeed, uTrans;
+uniform vec3 uBase, uFlush, uSpot, uThroat, uEdge, uFront;
+uniform vec4 uA; // flush reach, flush tightness, throat, spot amount
+uniform vec4 uB; // edge glow, stripe count, stripe strength, sheen
+void main(){
+  float nz = h21(floor(vUv * vec2(9., 22.)) + uSeed);
+  float m = vUv.y * .86 + nz * .14;
+  if (m > uReveal) discard;
+  float fr = (1. - smoothstep(0., .08, uReveal - m)) * step(uReveal, .999);
+  float ax = abs(vUv.x * 2. - 1.), y = vUv.y;
+  float band = exp(-ax * ax * uA.y * (.25 + y * 1.6)) * smoothstep(uA.x, uA.x * .12, y);
+  vec3 c = mix(uBase, uFlush, clamp(band * 1.5, 0., 1.) * uPig);
+  vec2 g = vUv * vec2(7., 20.) + uSeed, ci = floor(g), f = fract(g);
+  vec2 o = vec2(h21(ci), h21(ci + 7.3)) * .5 + .25;
+  float sp = smoothstep(.2, .1, length(f - o)) * step(1. - uA.w, h21(ci + 3.1))
+           * smoothstep(.08, .18, y) * smoothstep(.7, .38, y) * smoothstep(.8, .35, ax);
+  c = mix(c, uSpot, sp * step(h21(ci + 9.7), uPig));
+  c = mix(c, uThroat, smoothstep(.17, .0, y) * smoothstep(.9, .2, ax) * uA.z * uPig);
+  if (uB.y > 0.) {
+    float sx = vUv.x * uB.y, d = min(fract(sx), 1. - fract(sx));
+    c *= 1. + uB.z * (1. - smoothstep(0., fwidth(sx) * 1.6, d));
+  }
+  vec3 n = nrm();
+  vec3 lit = shade(c, n, uTrans);
+  lit += uB.w * pow(max(dot(n, normalize(KEY + normalize(vV))), 0.), 28.) * vec3(.9);
+  lit = min(lit, vec3(.96));
+  lit += uEdge * uB.x * (smoothstep(.82, 1., ax) + exp(-ax * ax * 260.) * .5);
+  lit += uFront * fr;
+  gl_FragColor = vec4(lit, 1.);
+}`;
+const STEM_FS = FSHEAD + `
+uniform float uGrow, uLines, uHide, uTie; uniform vec3 uBody, uEdge;
+void main(){
+  if (vUv.x > uGrow) discard;
+  vec3 n = nrm();
+  float fres = pow(1. - abs(dot(n, normalize(vV))), 2.);
+  float a = vUv.y * 6., da = min(fract(a), 1. - fract(a));
+  float ln = 1. - smoothstep(0., fwidth(a) * 1.4, da);
+  float b = vUv.x * 70., db = min(fract(b), 1. - fract(b));
+  float rg = 1. - smoothstep(0., fwidth(b) * 1.2, db);
+  vec3 c = min(shade(uBody, n, .15), vec3(.9)) + uEdge * (fres * (.25 + .5 * uLines) + (ln + rg * .35) * uLines);
+  float tip = (1. - smoothstep(0., .025, uGrow - vUv.x)) * step(uGrow, .999);
+  c += vec3(1.2, 2.2, 1.4) * tip;
+  c = mix(c, uBody * .2, uHide * smoothstep(uTie + .3, uTie + .9, vY)); // stems recede inside the wrap
+  gl_FragColor = vec4(c, 1.);
+}`;
+const SOLID_FS = FSHEAD + `
+uniform float uShow;
+void main(){
+  if (h21(floor(gl_FragCoord.xy / 2.)) > uShow) discard;
+  vec3 n = nrm();
+  vec3 c = shade(vC, n, .2) + pow(max(dot(n, normalize(KEY + normalize(vV))), 0.), 30.) * .35;
+  gl_FragColor = vec4(min(c, vec3(.96)), 1.);
+}`;
+const LINE_VS = `attribute float aT; varying float vT;
+void main(){ vT = aT; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`;
+const LINE_FS = `uniform float uDraw, uOp; uniform vec3 uCol; varying float vT;
+void main(){ if (vT > uDraw) discard; float hd = 1. - smoothstep(0., .06, uDraw - vT);
+  gl_FragColor = vec4(uCol * (1. + hd) * uOp * (.15 + .85 * smoothstep(0., .35, vT)), 1.); } // dim where lattices converge`;
+const PTS_VS = `attribute float aSize, aT; varying vec3 vCol; varying float vA;
+uniform float uDraw, uOp, uH, uTime;
+void main(){
+  float a = smoothstep(aT, aT + .08, uDraw);
+  vCol = color; vA = a * uOp * (.75 + .25 * sin(uTime * 3. + aT * 97.));
+  vec4 mv = modelViewMatrix * vec4(position, 1.);
+  gl_PointSize = max(aSize * uH / -mv.z * (.4 + .6 * a), 1.);
+  gl_Position = projectionMatrix * mv;
+}`;
+const PTS_FS = `varying vec3 vCol; varying float vA;
+void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard;
+  gl_FragColor = vec4(vCol * smoothstep(.5, .08, d) * vA, 1.); }`;
+const DUST_VS = `attribute vec3 aSeed; attribute float aSize; varying float vA;
+uniform float uTime, uConv, uOp, uH;
+void main(){
+  vec3 p = position;
+  p.y = mod(p.y + uTime * (.10 + aSeed.x * .22), 12.) - .5;
+  p.x += sin(uTime * .37 + aSeed.y * 6.28) * .3;
+  p.z += cos(uTime * .31 + aSeed.z * 6.28) * .3;
+  float k = clamp(uConv * (1.25 - .5 * aSeed.y), 0., 1.);
+  p = mix(p, vec3(0., .05, 0.) + (aSeed - .5) * .3, k * k * (3. - 2. * k));
+  float fade = smoothstep(-.5, .8, p.y) * smoothstep(11.5, 9.5, p.y);
+  vA = uOp * mix(fade, 1., uConv) * (.35 + .65 * aSeed.z) * (.7 + .3 * sin(uTime * 2. + aSeed.x * 40.));
+  vec4 mv = modelViewMatrix * vec4(p, 1.);
+  gl_PointSize = max(aSize * uH / -mv.z, 1.);
+  gl_Position = projectionMatrix * mv;
+}`;
+const DUST_FS = `uniform vec3 uCol; varying float vA;
+void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard;
+  gl_FragColor = vec4(uCol * smoothstep(.5, .1, d) * vA, 1.); }`;
+
+const U = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { value: v }]));
+const ADD = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
+const lineMat = (c, k = .9) => new THREE.ShaderMaterial({ vertexShader: LINE_VS, fragmentShader: LINE_FS, uniforms: U({ uDraw: 0, uOp: 1, uCol: col(c, k) }), ...ADD });
+const ptsMat = () => new THREE.ShaderMaterial({ vertexShader: PTS_VS, fragmentShader: PTS_FS, vertexColors: true, uniforms: { ...U({ uDraw: 0, uOp: 1, uTime: 0 }), uH }, ...ADD });
+const stemMat = (body, edge) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: STEM_FS, side: THREE.DoubleSide, uniforms: U({ uGrow: 0, uLines: 1, uHide: 0, uTie: CONFIG.tieY, uBody: col(body), uEdge: col(edge) }) });
+const solidMat = () => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: SOLID_FS, vertexColors: true, uniforms: U({ uShow: 0 }) });
+const surfMat = o => new THREE.ShaderMaterial({
+  vertexShader: VS, fragmentShader: SURF_FS, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  uniforms: U({
+    uReveal: 0, uPig: 0, uSeed: R(0, 50), uTrans: o.trans ?? .3,
+    uBase: col(o.base), uFlush: col(o.flush ?? o.base), uSpot: col(o.spot ?? o.base), uThroat: col(o.throat ?? o.base),
+    uEdge: col(o.edge ?? '#000'), uFront: col(o.front ?? '#ffd8ea', 1.8),
+    uA: new THREE.Vector4(...(o.a ?? [.01, 1, 0, 0])), uB: new THREE.Vector4(...(o.b ?? [0, 0, 0, 0])),
+  }),
+});
+const tidy = (m, v) => { m.visible = v; return m; };
+
+// ---- geometry helpers
+const lineGeo = (p, t) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('aT', new THREE.Float32BufferAttribute(t, 1)); return g; };
+const ptsGeo = (p, c, s, t) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.setAttribute('aSize', new THREE.Float32BufferAttribute(s, 1)); g.setAttribute('aT', new THREE.Float32BufferAttribute(t, 1)); return g; };
+// parametric sheet: u across [0,1], v along [0,1] → mesh + full lattice + outline (edges + midline)
+function grid(nu, nv, fn, m) {
+  const pos = [], uv = [], idx = [], p = V();
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { fn(i / nu, j / nv, p); if (m) p.applyMatrix4(m); pos.push(p.x, p.y, p.z); uv.push(i / nu, j / nv); }
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const P3 = (i, j) => { const k = (j * (nu + 1) + i) * 3; return [pos[k], pos[k + 1], pos[k + 2]]; };
+  const lat = [], latT = [], out = [], outT = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    if (i < nu) { lat.push(...P3(i, j), ...P3(i + 1, j)); latT.push(j / nv, j / nv); }
+    if (j < nv) {
+      const s = [...P3(i, j), ...P3(i, j + 1)], tt = [j / nv, (j + 1) / nv];
+      lat.push(...s); latT.push(...tt);
+      if (i === 0 || i === nu || 2 * i === nu) { out.push(...s); outT.push(...tt); }
+    }
+  }
+  return { g, lat: lineGeo(lat, latT), out: lineGeo(out, outT) };
+}
+const Z = V(0, 0, 1), Y = V(0, 1, 0);
+const place = (at, face, from, roll = 0, s = 1) => new THREE.Matrix4().compose(V(...at), new THREE.Quaternion().setFromUnitVectors(from, V(...face).normalize()).multiply(new THREE.Quaternion().setFromAxisAngle(from, roll)), V(s, s, s));
+
+// petal / tepal / ray floret in head space: axis +Z, radial +X, width +Y
+const LANCE = v => .08 * (1 - v) + Math.pow(Math.sin(Math.PI * Math.pow(v, .72)), .85);
+const STRAP = v => Math.sqrt(Math.min(1, v * 6)) * Math.sqrt(Math.max(0, 1 - v ** 8));
+const ROUND = v => .45 + .55 * Math.sin(Math.PI * Math.min(1, .15 + .8 * v));
+function petalFn(o) {
+  const seed = R(0, 9), pw = o.pw ?? 1.6;
+  const th = s => o.th0 + (o.th1 - o.th0) * Math.pow(s, pw);
+  return (u, v, out) => {
+    let x = o.r0 ?? .02, z = 0; const N = 14;
+    for (let k = 0; k < N; k++) { const a = th((k + .5) / N * v); x += Math.sin(a) * v / N * o.L; z += Math.cos(a) * v / N * o.L; }
+    const a = th(v), t = u * 2 - 1, w = o.W * o.wf(v);
+    const off = w * t * t * ((o.cup ?? .3) * (1 - v * .8) - (o.reflex ?? 0) * v)
+      + (o.ruffle ?? 0) * o.L * Math.abs(t) ** 3 * Math.sin(v * 14 + seed + Math.sign(t) * 2) * sstep(.2, .7, v)
+      + (o.frill ?? 0) * o.L * Math.sin(t * 9 + seed) * v ** 3
+      - .03 * o.L * (1 - Math.abs(t)) * Math.sin(Math.PI * v);
+    out.set(x - Math.cos(a) * off, t * w, z + Math.sin(a) * off);
+  };
+}
+const SPEC = {
+  lily: { rings: [
+      { n: 3, nu: 10, nv: 20, o: { L: 2.4, W: .5, th0: .95, th1: 2.0, cup: .25, reflex: .35, wf: LANCE } },
+      { n: 3, nu: 10, nv: 20, z: .04, phase: Math.PI / 3, o: { L: 2.3, W: .64, th0: .9, th1: 1.95, cup: .3, ruffle: .035, wf: LANCE } }],
+    mat: { a: [.9, 7, .9, .25], trans: .35 }, organs: 'lily', cloud: 420 },
+  gerbera: { rings: [
+      { n: 24, nu: 2, nv: 7, o: { L: .8, W: .085, th0: 1.3, th1: 1.75, cup: .5, wf: STRAP } },
+      { n: 18, nu: 2, nv: 5, z: .05, phase: .13, o: { L: .48, W: .06, th0: 1.05, th1: 1.5, cup: .5, wf: STRAP } }],
+    mat: { a: [.55, 1, 0, 0], trans: .25 }, disc: [.24, .09, 'gerberaDisc'], cloud: 160 },
+  rose: { rings: [
+      { n: 3, nu: 5, nv: 6, o: { L: .3, W: .28, th0: .12, th1: .55, cup: .9, wf: ROUND, r0: 0 } },
+      { n: 5, nu: 5, nv: 6, phase: .6, o: { L: .4, W: .34, th0: .5, th1: 1.05, cup: .7, wf: ROUND } },
+      { n: 5, nu: 5, nv: 6, phase: .25, o: { L: .46, W: .38, th0: .9, th1: 1.6, cup: .5, wf: ROUND } }],
+    mat: { a: [.7, 1.5, 0, 0], trans: .45 }, cloud: 90 },
+  carnation: { rings: [
+      { n: 6, nu: 6, nv: 5, o: { L: .3, W: .22, th0: .3, th1: .8, cup: .4, frill: .09, wf: ROUND } },
+      { n: 8, nu: 6, nv: 5, phase: .3, o: { L: .4, W: .26, th0: .75, th1: 1.3, cup: .35, frill: .09, wf: ROUND } },
+      { n: 11, nu: 6, nv: 5, phase: .1, o: { L: .46, W: .26, th0: 1.15, th1: 1.75, cup: .3, frill: .09, wf: ROUND } }],
+    mat: { a: [.6, 1, 0, 0], trans: .45 }, cloud: 110 },
+  alstro: { rings: [{ n: 6, nu: 4, nv: 8, o: { L: .66, W: .25, th0: .5, th1: 1.35, cup: .45, wf: LANCE } }],
+    mat: { a: [.5, 7, 0, .5], trans: .35 }, organs: 'dots', cloud: 50 },
+  chrys: { rings: [{ n: 18, nu: 2, nv: 5, o: { L: .4, W: .065, th0: 1.25, th1: 1.6, cup: .3, wf: STRAP } }],
+    mat: { a: [.55, 1, 0, 0], trans: .3 }, disc: [.1, .06, 'chrysDisc'], cloud: 30 },
+};
+
+// ---- scene graph
+const plant = new THREE.Group(); scene.add(plant);
+const organDots = { p: [], c: [], s: [], t: [] }, cloud = { p: [], c: [], s: [], t: [] }, nodes = { p: [], c: [], s: [], t: [] };
+const filGeos = [], solidGeos = [], stemGeos = [], traceP = [], traceT = [];
+const pushPt = (o, p, c, s, t) => { o.p.push(p.x, p.y, p.z); o.c.push(c.r, c.g, c.b); o.s.push(s); o.t.push(t); };
+const colored = (g, c) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+
+// stems: every flower/bud/spray gets one stem from the gathered base through the tie
+const tie = CONFIG.tieY;
+function addStem(top, r) {
+  const a = R(0, 6.283), o = V(Math.cos(a), 0, Math.sin(a)), mid = top.clone().lerp(V(0, tie, 0), .55);
+  const curve = new THREE.CatmullRomCurve3([V(o.x * .2, 0, o.z * .2), V(o.x * .06, tie, o.z * .06), mid, top]);
+  const g = new THREE.TubeGeometry(curve, 40, r, 6), uv = g.attributes.uv, d = R(0, .3);
+  for (let i = 0; i < uv.count; i++) uv.setX(i, d + uv.getX(i) * .7);   // bake growth stagger into uv.x
+  stemGeos.push(g);
+  const pts = curve.getSpacedPoints(60);
+  for (let i = 0; i < 60; i++) { traceP.push(...pts[i].toArray(), ...pts[i + 1].toArray()); traceT.push(d + i / 60 * .7, d + (i + 1) / 60 * .7); }
+  pushPt(nodes, V(o.x * .06, tie, o.z * .06), col('#9dffb5', 1.3), .1, d);
+  return d;
+}
+
+// flower lots: all heads of the same color merged into one mesh + one lattice
+const lots = {};
+let nLots = 0;
+for (const e of CONFIG.bouquet) {
+  const sp = SPEC[e.kind]; if (!sp) continue;
+  const key = e.color ?? e.kind;
+  const lot = lots[key] ??= { sp, key, parts: [], i: nLots++ };
+  const s = e.s ?? 1, m = place(e.at, e.face, Z, e.roll ?? R(0, 6.28), s);
+  const start = lot.parts.length;
+  for (const ring of sp.rings) for (let i = 0; i < ring.n; i++) {
+    const rot = new THREE.Matrix4().makeRotationZ((ring.phase ?? 0) + i / ring.n * Math.PI * 2 + R(-.06, .06)).setPosition(0, 0, ring.z ?? 0);
+    lot.parts.push(grid(ring.nu, ring.nv, petalFn({ ...ring.o, L: ring.o.L * R(.94, 1.05) }), m.clone().multiply(rot)));
+  }
+  const face = V(...e.face).normalize(), at = V(...e.at);
+  addStem(at.clone().addScaledVector(face, -.1 * s), e.kind === 'lily' ? .05 : .028);
+  pushPt(nodes, at.clone().addScaledVector(face, -.1 * s), col('#ffd0e4', 1.3), .14 * s, lot.i * .05);
+  // point cloud sampled from the petal vertices
+  for (let k = 0; k < sp.cloud * s; k++) {
+    const g = lot.parts[start + Math.floor(rnd() * (lot.parts.length - start))].g, pa = g.attributes.position, j = Math.floor(rnd() * pa.count);
+    const p = V(pa.getX(j), pa.getY(j), pa.getZ(j)).add(V(R(-1, 1), R(-1, 1), R(-1, 1)).multiplyScalar(.035 * s));
+    pushPt(cloud, p, col(C.cloud).lerp(col('#ffffff'), rnd() * .35).multiplyScalar(.7), R(.02, .04) * s, lot.i * .06 + rnd() * .25);
+  }
+  const td = lot.i * .05;
+  if (sp.disc) {
+    const [r, h, ck] = sp.disc;
+    solidGeos.push(colored(new THREE.SphereGeometry(1, 14, 7).scale(r, r, h).applyMatrix4(m), col(C[ck])));
+    for (let k = 0; k < 18; k++) { const a = k / 18 * 6.283; pushPt(organDots, V(Math.cos(a) * r * .8, Math.sin(a) * r * .8, h).applyMatrix4(m), col('#ffe0a0', 1.2), .05 * s, td + k / 18 * .2); }
+  }
+  if (sp.organs === 'lily') {
+    for (let k = 0; k < 7; k++) {
+      const pist = k === 6, a = k / 6 * Math.PI * 2 + .5, len = pist ? 1.45 : R(1.15, 1.3), spr = pist ? .08 : R(.42, .55);
+      const rd = V(Math.cos(a), Math.sin(a), 0), bend = V(0, pist ? .12 : .25, 0);
+      const pf = f => rd.clone().multiplyScalar(len * spr * f ** 1.4).add(bend.clone().multiplyScalar(f * f)).add(V(0, 0, len * f * (1 - .18 * f * f) + .05));
+      const curve = new THREE.CatmullRomCurve3([0, .25, .5, .75, 1].map(pf));
+      const g = new THREE.TubeGeometry(curve, 12, pist ? .022 : .013, 5).applyMatrix4(m), tip = pf(1);
+      filGeos.push(colored(g, col(pist ? C.pistil : C.filament)));
+      const tan = pf(1).sub(pf(.92)).normalize(), side = new THREE.Vector3().crossVectors(tan, rd).normalize();
+      const am = new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(side, tan), side, tan).setPosition(tip);
+      const ag = pist ? new THREE.SphereGeometry(1, 10, 6).scale(.065, .065, .05) : new THREE.SphereGeometry(1, 8, 6).scale(.05, .2, .042);
+      solidGeos.push(colored(ag.applyMatrix4(am).applyMatrix4(m), col(pist ? '#6f9a3a' : C.anther)));
+      pushPt(organDots, tip.clone().applyMatrix4(m), col(pist ? '#d8ff9a' : '#ffd2a0', 1.4), .12, td + k * .04);
+    }
+    for (let k = 0; k < 40; k++) pushPt(organDots, V(R(-.2, .2), R(-.2, .2), R(0, .25)).applyMatrix4(m), col('#ff9ccc', 1.1), .05, td + rnd() * .3);
+  }
+  if (sp.organs === 'dots') for (let k = 0; k < 3; k++) pushPt(organDots, V(R(-.05, .05), R(-.05, .05), .3 + R(0, .1)).applyMatrix4(m), col('#ffd6a8', 1.8), .05 * s, td + k * .05);
+  if (!sp.disc && !sp.organs) for (let k = 0; k < 10; k++) pushPt(organDots, V(R(-.06, .06), R(-.06, .06), R(.1, .25)).applyMatrix4(m), col('#ffd0e4', 1.6), .04 * s, td + k * .02);
+}
+Object.values(lots).forEach(lot => {
+  const sp = lot.sp, c = C[lot.key];
+  const mesh = new THREE.Mesh(mergeGeometries(lot.parts.map(p => p.g)), surfMat({ ...sp.mat, ...c }));
+  const lat = new THREE.LineSegments(mergeGeometries(lot.parts.map(p => p.lat)), lineMat(C.wire, .85));
+  plant.add(mesh, lat);
+  const M = mesh.material.uniforms, L = lat.material.uniforms, a = lot.i / nLots * .45;
+  on(t => {
+    const d = P(t, S_BLUE, a, a + .55), rv = P(t, S_SURF, a, a + .55), wf = P(t, S_DONE);
+    tidy(lat, d > 0); L.uDraw.value = d * 1.1; L.uOp.value = 1 - .8 * rv - .18 * wf;
+    tidy(mesh, rv > 0); M.uReveal.value = rv * 1.15; M.uPig.value = P(t, S_PIG, a, a + .55);
+  });
+});
+
+// buds (lathe along +Y): lily buds with 3 ridges, small round spray-rose buds
+const BUD = {
+  lilyBud: { H: 2.0, R: .27, nu: 12, nv: 16, prof: (v, a) => Math.pow(Math.sin(Math.PI * Math.pow(v, 1.25)), .7) * (1 + .09 * Math.cos(3 * a)), mat: { a: [.3, .5, 0, 0], b: [0, 3, .35, .15], trans: .3 } },
+  roseBud: { H: .42, R: .16, nu: 10, nv: 8, prof: (v, a) => Math.pow(Math.sin(Math.PI * Math.pow(v, .85)), .6) * (1 + .05 * Math.cos(5 * a)), mat: { a: [.4, .5, 0, 0], b: [0, 5, .2, .1], trans: .3 } },
+};
+const buds = {};
+let nBudLots = 0;
+for (const e of CONFIG.bouquet) {
+  const b = BUD[e.kind]; if (!b) continue;
+  const lot = buds[e.kind] ??= { b, parts: [], i: nBudLots++ };
+  const s = e.s ?? 1, m = place(e.at, e.face, Y, R(0, 6.28), s);
+  lot.parts.push(grid(b.nu, b.nv, (u, v, o) => { const a = u * 6.2832, r = b.R * b.prof(v, a) + .02 * (1 - v); o.set(Math.cos(a) * r, v * b.H, Math.sin(a) * r); }, m));
+  addStem(V(...e.at), e.kind === 'lilyBud' ? .045 : .02);
+  pushPt(nodes, V(...e.at), col('#c8ffb0', 1.3), .14 * s, .2 + lot.parts.length * .1);
+}
+Object.entries(buds).forEach(([k, lot]) => {
+  const mesh = new THREE.Mesh(mergeGeometries(lot.parts.map(p => p.g)), surfMat({ ...lot.b.mat, ...C[k], front: '#e0ffd0' }));
+  const lat = new THREE.LineSegments(mergeGeometries(lot.parts.map(p => p.lat)), lineMat('#e8ffe0', .8));
+  plant.add(mesh, lat);
+  const M = mesh.material.uniforms, L = lat.material.uniforms, a = lot.i * .3;
+  on(t => {
+    const d = P(t, S_BUD, a, a + .7), rv = P(t, S_SURF, a, a + .6), wf = P(t, S_DONE);
+    tidy(lat, d > 0); L.uDraw.value = d * 1.1; L.uOp.value = 1 - .6 * rv - .22 * wf;
+    tidy(mesh, rv > 0); M.uReveal.value = rv * 1.15; M.uPig.value = P(t, S_PIG);
+  });
+});
+
+// leaves: local +X along blade, +Y face normal, +Z across
+CONFIG.bouquet.filter(e => e.kind === 'leaf').forEach((e, j, all) => {
+  const X = V(...e.face).normalize(), N0 = V(0, .55, 1).normalize();
+  const Yn = N0.clone().addScaledVector(X, -X.dot(N0)).normalize(), Zn = new THREE.Vector3().crossVectors(X, Yn);
+  const m = new THREE.Matrix4().makeBasis(X, Yn, Zn).setPosition(V(...e.at));
+  const { g, lat, out } = grid(6, 14, (u, v, o) => { const t = u * 2 - 1, w = e.W * Math.sin(Math.PI * Math.pow(v, .62)); o.set(v * e.L, e.L * (.12 * v - .3 * v * v) + Math.abs(t) * w * .5, t * w); }, m);
+  const mesh = new THREE.Mesh(g, surfMat({ base: C.leaf.body, flush: C.leaf.flush, edge: C.leaf.edge, front: '#b8ffc8', a: [1, 60, 0, 0], b: [.5, 6, .12, .12], trans: .35 }));
+  const lw = new THREE.LineSegments(lat, lineMat(C.leaf.edge, .7)), lo = new THREE.LineSegments(out, lineMat(C.leaf.edge, 1.1));
+  plant.add(mesh, lw, lo);
+  pushPt(nodes, V(...e.at), col('#9dffb5', 1.3), .12, .3 + j / all.length * .5);
+  const M = mesh.material.uniforms, a = j / all.length * .4;
+  on(t => {
+    const o = P(t, S_LPRIM, a, a + .6), d = P(t, S_LMESH, a, a + .6), rv = P(t, S_CHLO, a, a + .6), wf = P(t, S_DONE);
+    tidy(lo, o > 0); lo.material.uniforms.uDraw.value = o * 1.1; lo.material.uniforms.uOp.value = 1 - .6 * rv - .28 * wf;
+    tidy(lw, d > 0); lw.material.uniforms.uDraw.value = d * 1.1; lw.material.uniforms.uOp.value = .8 - .65 * rv - .12 * wf;
+    tidy(mesh, rv > 0); M.uReveal.value = rv * 1.15; M.uPig.value = rv; M.uB.value.x = .45 - .3 * wf;
+  });
+});
+
+// gypsophila sprays: fine branching lines + clusters of tiny white dots
+{
+  const lp = [], lt = [], dots = { p: [], c: [], s: [], t: [] };
+  const sprays = CONFIG.bouquet.filter(e => e.kind === 'gyps');
+  sprays.forEach((e, j) => {
+    const base = V(...e.at), dir = V(...e.face).normalize(), d0 = j / sprays.length * .4;
+    addStem(base, .012);
+    for (let b = 0; b < 9; b++) {
+      const from = base.clone().addScaledVector(dir, R(0, .4));
+      const to = from.clone().addScaledVector(dir.clone().add(V(R(-.9, .9), R(-.5, .7), R(-.7, .7))).normalize(), R(.35, .8));
+      lp.push(...from.toArray(), ...to.toArray()); lt.push(d0, d0 + .35);
+      for (let k = 0; k < 7; k++) {
+        const p = to.clone().add(V(R(-1, 1), R(-1, 1), R(-1, 1)).multiplyScalar(.09));
+        lp.push(...to.toArray(), ...p.toArray()); lt.push(d0 + .35, d0 + .45);
+        pushPt(dots, p, col(C.gyps, R(.75, 1.05)), R(.035, .055), d0 + .4 + rnd() * .15);
+      }
+    }
+  });
+  const gl = new THREE.LineSegments(lineGeo(lp, lt), lineMat('#d9f5d0', .45));
+  const gd = new THREE.Points(ptsGeo(dots.p, dots.c, dots.s, dots.t), ptsMat());
+  plant.add(gl, gd);
+  on(t => {
+    const d = P(t, S_CLOUD, 0, .85);
+    tidy(gl, d > 0); gl.material.uniforms.uDraw.value = d * 1.1;
+    tidy(gd, d > 0); gd.material.uniforms.uDraw.value = P(t, S_CLOUD, .2, 1) * 1.1; gd.material.uniforms.uTime.value = t;
+  });
+}
+
+// stems (merged) + vascular trace lines
+{
+  const stems = new THREE.Mesh(mergeGeometries(stemGeos), stemMat(C.stem.body, C.stem.edge));
+  const trace = new THREE.LineSegments(lineGeo(traceP, traceT), lineMat(C.stem.edge, 1.2));
+  plant.add(stems, trace);
+  on(t => {
+    const d = P(t, S_VASC), g = P(t, S_STEM);
+    tidy(trace, d > 0 && g < 1); trace.material.uniforms.uDraw.value = d * 1.05; trace.material.uniforms.uOp.value = 1 - g;
+    tidy(stems, g > 0); stems.material.uniforms.uGrow.value = g * 1.02; stems.material.uniforms.uLines.value = 1 - .8 * P(t, S_DONE); stems.material.uniforms.uHide.value = P(t, S_WRAP, .3, .9);
+  });
+}
+// reproductive organs: filaments (tubes), anthers/discs (solid), glowing dots
+{
+  const fil = new THREE.Mesh(mergeGeometries(filGeos), stemMat(C.filament, '#c8ff9a'));
+  const sol = new THREE.Mesh(mergeGeometries(solidGeos), solidMat());
+  const od = new THREE.Points(ptsGeo(organDots.p, organDots.c, organDots.s, organDots.t), ptsMat());
+  const cl = new THREE.Points(ptsGeo(cloud.p, cloud.c, cloud.s, cloud.t), ptsMat());
+  const nd = new THREE.Points(ptsGeo(nodes.p, nodes.c, nodes.s, nodes.t), ptsMat());
+  plant.add(fil, sol, od, cl, nd);
+  on(t => {
+    const r = P(t, S_REPRO), sv = P(t, S_SURF, .3, .9);
+    tidy(fil, r > 0); fil.material.uniforms.uGrow.value = r * 1.02; fil.material.uniforms.uLines.value = 1 - .8 * sv;
+    tidy(sol, sv > 0); sol.material.uniforms.uShow.value = sv;
+    const oo = 1 - .85 * P(t, S_SURF, .4, 1);
+    tidy(od, r > 0 && oo > 0); od.material.uniforms.uDraw.value = r * 1.1; od.material.uniforms.uOp.value = oo; od.material.uniforms.uTime.value = t;
+    const co = 1 - P(t, S_SURF, .15, .9);
+    tidy(cl, co > 0 && t > ST[S_CLOUD]); cl.material.uniforms.uDraw.value = P(t, S_CLOUD) * 1.1; cl.material.uniforms.uOp.value = co; cl.material.uniforms.uTime.value = t;
+    const no = 1 - P(t, S_CHLO, .2, 1);
+    tidy(nd, no > 0 && t > ST[S_NODE]); nd.material.uniforms.uDraw.value = P(t, S_NODE) * 1.1; nd.material.uniforms.uOp.value = no; nd.material.uniforms.uTime.value = t;
+  });
+}
+
+// wrap: angular paper sheets fanning out behind (tall at back, low at front)
+const backness = a => (1 - Math.cos(a)) / 2;
+const rimY = a => 3.35 + 5.0 * backness(a), rimR = a => 2.05 + 1.35 * Math.sqrt(backness(a));
+{
+  const parts = [];
+  for (let k = 0; k < CONFIG.wrapSheets; k++) {
+    const a0 = k / CONFIG.wrapSheets * Math.PI * 2 + R(-.12, .12), y1 = rimY(a0) + R(-.25, .25), r1 = rimR(a0) + (k % 3) * .07;
+    const tilt = (k % 2 ? 1 : -1) * R(.5, 1.0), span = R(.36, .44);
+    parts.push(grid(6, 10, (u, v, o) => {
+      const a = a0 + (u - .5) * 2 * (.18 + span * v), r = .45 + (r1 - .45) * Math.pow(v, .7) + .14 * Math.sin(Math.PI * u) * v;
+      o.set(Math.sin(a) * r, tie + .12 + (y1 - tie) * v + tilt * (u - .5) * v, Math.cos(a) * r);
+    }));
+  }
+  // pearl-trimmed ruffle around the front opening
+  const ARC = 1.95;
+  const ruf = grid(90, 3, (u, v, o) => {
+    const a = (u * 2 - 1) * ARC, r = rimR(a) - .05 + v * .3 + .08 * Math.sin(u * 95) * v;
+    o.set(Math.sin(a) * r, rimY(a) - .25 + v * .24, Math.cos(a) * r);
+  });
+  const pearls = [];
+  for (let k = 0; k <= 70; k++) {
+    const a = (k / 70 * 2 - 1) * ARC, r = rimR(a) + .25 + .08 * Math.sin(k / 70 * 95);
+    pearls.push(colored(new THREE.SphereGeometry(.04, 6, 4).translate(Math.sin(a) * r, rimY(a) - .01, Math.cos(a) * r), col(C.pearl)));
+  }
+  // satin ribbon: band around the stems + two loops + two tails
+  const rb = [];
+  rb.push(grid(24, 2, (u, v, o) => { const a = u * 6.2832; o.set(Math.sin(a) * .5, tie - .15 + v * .3, Math.cos(a) * .5); }));
+  for (const sx of [-1, 1]) {
+    rb.push(grid(4, 20, (u, v, o) => { const p = v * 6.2832; o.set(sx * (1 - Math.cos(p)) * .8, tie + .05 + Math.sin(p) * .22 + (u - .5) * .32 + (1 - Math.cos(p)) * .12, .62 + Math.sin(p) * .3); }));
+    rb.push(grid(3, 10, (u, v, o) => { o.set(sx * (.05 + v * .45) + (u - .5) * .28, tie - v * 1.5, .62 + v * .12 + Math.sin(v * 5) * .04); }));
+  }
+  const sets = [
+    { parts, mat: { base: C.paper, b: [0, 0, 0, .12], trans: .55, front: '#ffe8ee' }, wire: '#ffd9e6', w: [0, .5], r: [.25, .8] },
+    { parts: [ruf], mat: { base: C.ruffle, b: [0, 0, 0, .25], trans: .6, front: '#ffffff' }, wire: '#ffffff', w: [.2, .6], r: [.4, .85] },
+    { parts: rb, mat: { base: C.ribbon, b: [0, 0, 0, .7], trans: .4, front: '#f3d8ff' }, wire: '#f0d0ff', w: [.35, .7], r: [.5, 1] },
+  ];
+  for (const s of sets) {
+    const mesh = new THREE.Mesh(mergeGeometries(s.parts.map(p => p.g)), surfMat(s.mat));
+    const lat = new THREE.LineSegments(mergeGeometries(s.parts.map(p => p.lat)), lineMat(s.wire, .7));
+    plant.add(mesh, lat);
+    on(t => {
+      const d = P(t, S_WRAP, ...s.w), rv = P(t, S_WRAP, ...s.r), wf = P(t, S_DONE);
+      tidy(lat, d > 0); lat.material.uniforms.uDraw.value = d * 1.1; lat.material.uniforms.uOp.value = 1 - .8 * rv - .17 * wf;
+      tidy(mesh, rv > 0); mesh.material.uniforms.uReveal.value = rv * 1.15; mesh.material.uniforms.uPig.value = rv;
+    });
+  }
+  const pm = new THREE.Mesh(mergeGeometries(pearls), solidMat());
+  plant.add(pm);
+  on(t => { const v = P(t, S_WRAP, .55, .95); tidy(pm, v > 0); pm.material.uniforms.uShow.value = v; });
+}
+
+let dustPts;
+// ambient dust: converges to the seed point in stage 01, then drifts
+{
+  const n = 260, p = [], s = [], sd = [];
+  for (let i = 0; i < n; i++) { const a = R(0, 6.283), r = 4.5 * Math.sqrt(rnd()); p.push(Math.cos(a) * r, R(0, 12), Math.sin(a) * r - 1); s.push(R(.025, .06)); sd.push(rnd(), rnd(), rnd()); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute('aSize', new THREE.Float32BufferAttribute(s, 1));
+  g.setAttribute('aSeed', new THREE.Float32BufferAttribute(sd, 3));
+  const dust = dustPts = new THREE.Points(g, new THREE.ShaderMaterial({ vertexShader: DUST_VS, fragmentShader: DUST_FS, uniforms: { ...U({ uTime: 0, uConv: 0, uOp: 0, uCol: col(C.particles, 1.5) }), uH }, ...ADD }));
+  dust.frustumCulled = false;
+  const seed = new THREE.Points(ptsGeo([0, .05, 0], [1.6, 2.2, 1.7], [.45], [0]), ptsMat());
+  scene.add(dust, seed);
+  on(t => {
+    const u = dust.material.uniforms;
+    u.uTime.value = t; u.uConv.value = P(t, S_SEED, .1, .9) * (1 - P(t, S_VASC, .2, 1)); u.uOp.value = P(t, S_SEED, 0, .3) * (1 - .45 * P(t, S_DONE));
+    const so = P(t, S_SEED, .4, 1) * (1 - P(t, S_STEM, 0, .6));
+    tidy(seed, so > 0); seed.material.uniforms.uDraw.value = 1; seed.material.uniforms.uOp.value = so; seed.material.uniforms.uTime.value = t;
+  });
+}
+
+// ---- HUD
+document.getElementById('ttl').textContent = CONFIG.title;
+document.getElementById('sub').textContent = CONFIG.subtitle;
+const slots = [...document.querySelectorAll('.st')], fill = document.getElementById('fill');
+let shown = -1, slot = 0;
+function hud(t) {
+  let k = 0; while (k + 1 < ST.length && t >= ST[k + 1]) k++;
+  if (k !== shown) {
+    shown = k; slots[slot].classList.remove('on'); slot ^= 1;
+    slots[slot].querySelector('b').textContent = `STAGE ${String(k + 1).padStart(2, '0')} — ${CONFIG.stages[k].title}`;
+    slots[slot].querySelector('.sub').textContent = CONFIG.stages[k].sub;
+    slots[slot].classList.add('on');
+  }
+  fill.style.width = Math.min(t / END, 1) * 100 + '%';
+}
+
+// ---- loop
+const q = new URLSearchParams(location.search);
+let fixedT = q.has('t') ? parseFloat(q.get('t')) : null;     // ?t=SECONDS freezes the timeline (debug / screenshots)
+const fixedAngle = (parseFloat(q.get('r')) || 0) * Math.PI / 180; // optional ?r=DEG turntable angle while frozen
+let t0 = performance.now(), settled = false, last = t0;
+let yaw = fixedT == null ? 0 : fixedAngle, pitch = 0, vel = 0, drag = null;   // drag to rotate (+ inertia)
+const again = document.getElementById('again'), cv = renderer.domElement;
+again.onclick = () => { fixedT = null; t0 = performance.now(); settled = false; again.classList.remove('on'); };
+cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; vel = 0; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY };
+  yaw += dx * .01; vel = dx * .01; pitch = Math.max(-.3, Math.min(.3, pitch + dy * .005));
+});
+const up = () => { drag = null; };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+addEventListener('resize', resize);
+resize();
+renderer.setAnimationLoop(now => {
+  const el = (now - t0) / 1000, t = fixedT ?? el, spin = fixedT == null ? el : 0, dt = Math.min((now - last) / 1000, .1); last = now;
+  if (!drag && fixedT == null) { yaw += vel + dt * Math.PI * 2 / CONFIG.spinSeconds; vel *= .94; }
+  plant.rotation.set(pitch + Math.sin(spin * .5 + 1) * .012, yaw, Math.sin(spin * .7) * .018);
+  if (!settled) { for (const f of tracks) f(t); hud(t); settled = t > END; if (settled) again.classList.add('on'); } // after stage 15 only spin/sway/dust move
+  else dustPts.material.uniforms.uTime.value = t;
+  composer.render();
+});
+</script>
+</body>
+</html>
