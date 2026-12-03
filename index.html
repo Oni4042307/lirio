@@ -570,14 +570,14 @@ CONFIG.bouquet.filter(e => e.kind === 'leaf').forEach((e, j, all) => {
 
 // wrap: angular paper sheets fanning out behind (tall at back, low at front)
 const backness = a => (1 - Math.cos(a)) / 2;
-const rimY = a => 3.35 + 5.0 * backness(a), rimR = a => 2.05 + 1.35 * Math.sqrt(backness(a));
+const rimY = a => 3.35 + 5.0 * backness(a), rimR = a => 2.6 + 1.45 * Math.sqrt(backness(a));   // más ancho que las flores para que el papel no las atraviese
 {
   const parts = [];
   for (let k = 0; k < CONFIG.wrapSheets; k++) {
     const a0 = k / CONFIG.wrapSheets * Math.PI * 2 + R(-.12, .12), y1 = rimY(a0) + R(-.25, .25), r1 = rimR(a0) + (k % 3) * .07;
     const tilt = (k % 2 ? 1 : -1) * R(.5, 1.0), span = R(.36, .44);
     parts.push(grid(6, 10, (u, v, o) => {
-      const a = a0 + (u - .5) * 2 * (.18 + span * v), r = .45 + (r1 - .45) * Math.pow(v, .7) + .14 * Math.sin(Math.PI * u) * v;
+      const a = a0 + (u - .5) * 2 * (.18 + span * v), r = .45 + (r1 - .45) * Math.pow(v, .5) + .22 * Math.sin(Math.PI * u) * v;
       o.set(Math.sin(a) * r, tie + .12 + (y1 - tie) * v + tilt * (u - .5) * v, Math.cos(a) * r);
     }));
   }
